@@ -86,6 +86,12 @@ SERVICES: List[ServiceItem] = [
         short_title="Электрика",
         hint="Замена розеток, выключателей, ремонт переносок и т.д.",
     ),
+    ServiceItem(
+        id="other",
+        title="Другая задача",
+        short_title="Другое",
+        hint="Опишите, что нужно сделать по дому — разберёмся на месте",
+    ),
 ]
 
 SERVICES_BY_ID: Dict[str, ServiceItem] = {s.id: s for s in SERVICES}

@@ -996,7 +996,6 @@ class BotRouter:
         if action == "inq":
             await self.client.answer_callback(session, cid)
             btns = [[{"text": s.title, "payload": f"cli:inq_svc:{s.id}"}] for s in config.SERVICES]
-            btns.append([{"text": "Другая задача", "payload": "cli:inq_svc:other"}])
             btns.append([{"text": "⬅️ Назад", "payload": "cli:home"}])
             await self._reply(
                 session,

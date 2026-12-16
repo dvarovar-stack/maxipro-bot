@@ -112,7 +112,8 @@ def _main_client_menu(is_admin: bool = False) -> Tuple[str, List[List[Dict[str, 
         "**Скидки:** пенсионерам — **5 %**, ветеранам — **10 %**.\n\n"
         "① Сборка и разборка мебели\n"
         "② Работы по сантехнике\n"
-        "③ Мелкая электрика"
+        "③ Мелкая электрика\n"
+        "④ Доставка - Другие задачи"
     )
     buttons: List[List[Dict[str, str]]] = [
         [
@@ -1010,7 +1011,7 @@ class BotRouter:
         if action == "inq_svc" and len(parts) >= 3:
             svc_id = parts[2]
             svc = config.SERVICES_BY_ID.get(svc_id)
-            title = svc.title if svc else "Другая задача"
+            title = svc.title if svc else "Доставка - Другие задачи"
             self.db.set_state(uid, "cli_inq_desc", {"service_id": svc_id, "service_title": title})
             await self.client.answer_callback(session, cid)
             await self._reply(

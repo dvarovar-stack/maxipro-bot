@@ -685,13 +685,15 @@ class Database:
         work_end_hour: Optional[int] = None,
         buffer_hours: Optional[int] = None,
         now_dt: Optional[datetime] = None,
+        min_lead_minutes: Optional[int] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         eh = config.WORK_END_HOUR if work_end_hour is None else work_end_hour
         buf = config.BUFFER_HOURS if buffer_hours is None else buffer_hours
         now = _normalize_now(now_dt)
-        if not is_slot_bookable_time(new_date, new_hour, now_dt=now):
-            if config.MIN_BOOKING_LEAD_MINUTES > 0:
-                return None, f"Запись на этот час уже закрыта (нужно минимум за {config.MIN_BOOKING_LEAD_MINUTES} мин)."
+        lead_used = config.MIN_BOOKING_LEAD_MINUTES if min_lead_minutes is None else max(0, int(min_lead_minutes))
+        if not is_slot_bookable_time(new_date, new_hour, now_dt=now, min_lead_minutes=lead_used):
+            if lead_used > 0:
+                return None, f"Запись на этот час уже закрыта (нужно минимум за {lead_used} мин)."
             return None, "Это время уже прошло."
         if new_hour < config.WORK_START_HOUR or new_hour > eh:
             return None, "Выбран час вне рабочего графика."

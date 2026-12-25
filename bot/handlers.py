@@ -1759,7 +1759,8 @@ class BotRouter:
         if action == "resdt" and len(parts) >= 4:
             oid = int(parts[2])
             new_date = parts[3]
-            free = self.db.get_free_hours(new_date, now_dt=self.now())
+            # Master can reschedule to any non-past hour without the client 60-min lead cutoff
+            free = self.db.get_free_hours(new_date, now_dt=self.now(), min_lead_minutes=0)
             await self.client.answer_callback(session, cid)
             btns = []
             row: List[Dict[str, str]] = []
@@ -2080,7 +2081,7 @@ class BotRouter:
         oid = int(data["order_id"])
         old = self.db.get_order(oid)
         updated, msg = self.db.reschedule_order(
-            oid, data["new_date"], int(data["new_hour"]), reason=reason, now_dt=self.now()
+            oid, data["new_date"], int(data["new_hour"]), reason=reason, now_dt=self.now(), min_lead_minutes=0
         )
         self.db.clear_state(uid)
         if not updated:

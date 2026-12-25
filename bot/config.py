@@ -109,6 +109,7 @@ BRAND_NAME: str = (os.getenv("BRAND_NAME") or "Макси.Про").strip()
 WORK_START_HOUR: int = _int_env("WORK_START_HOUR", 8)
 WORK_END_HOUR: int = _int_env("WORK_END_HOUR", 20)
 BUFFER_HOURS: int = max(0, _int_env("BUFFER_HOURS", 1))
+MIN_BOOKING_LEAD_MINUTES: int = max(0, _int_env("MIN_BOOKING_LEAD_MINUTES", 60))
 BOOKING_DAYS_AHEAD: int = max(1, _int_env("BOOKING_DAYS_AHEAD", 14))
 REMINDER_MINUTES: int = max(5, _int_env("REMINDER_MINUTES", 60))
 

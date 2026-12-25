@@ -10,11 +10,40 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from bot import config
 
 
-def _now_iso(now_dt: Optional[datetime] = None) -> str:
+def _normalize_now(now_dt: Optional[datetime] = None) -> datetime:
     dt = now_dt or datetime.now(config.TZ)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=config.TZ)
-    return dt.isoformat(timespec="seconds")
+        return dt.replace(tzinfo=config.TZ)
+    return dt.astimezone(config.TZ)
+
+
+def is_slot_bookable_time(
+    slot_date: str,
+    slot_hour: int,
+    now_dt: Optional[datetime] = None,
+    min_lead_minutes: Optional[int] = None,
+) -> bool:
+    """Return True if slot_date/slot_hour is still open with the configured lead time.
+
+    With min_lead_minutes=60, slot 20:00 stays open through 19:00:59 and closes at 19:01:00.
+    With min_lead_minutes=0, slot 20:00 stays open through 19:59:59 and closes at 20:00:00.
+    """
+    now = _normalize_now(now_dt)
+    lead_min = config.MIN_BOOKING_LEAD_MINUTES if min_lead_minutes is None else max(0, int(min_lead_minutes))
+    try:
+        slot_start = datetime.strptime(f"{slot_date} {int(slot_hour):02d}:00", "%Y-%m-%d %H:%M").replace(
+            tzinfo=config.TZ
+        )
+    except ValueError:
+        return False
+    if lead_min <= 0:
+        return slot_start > now
+    now_min = now.replace(second=0, microsecond=0)
+    return slot_start >= now_min + timedelta(minutes=lead_min)
+
+
+def _now_iso(now_dt: Optional[datetime] = None) -> str:
+    return _normalize_now(now_dt).isoformat(timespec="seconds")
 
 
 class Database:
@@ -334,11 +363,11 @@ class Database:
         now_dt: Optional[datetime] = None,
         start_hour: Optional[int] = None,
         end_hour: Optional[int] = None,
+        min_lead_minutes: Optional[int] = None,
     ) -> List[int]:
         sh = config.WORK_START_HOUR if start_hour is None else start_hour
         eh = config.WORK_END_HOUR if end_hour is None else end_hour
-        now = now_dt or datetime.now(config.TZ)
-        today_str = now.strftime("%Y-%m-%d")
+        now = _normalize_now(now_dt)
 
         with self._conn() as conn:
             closed = conn.execute(
@@ -357,9 +386,7 @@ class Database:
         for h in range(sh, eh + 1):
             if h in taken:
                 continue
-            if slot_date == today_str and h <= now.hour:
-                continue
-            if slot_date < today_str:
+            if not is_slot_bookable_time(slot_date, h, now_dt=now, min_lead_minutes=min_lead_minutes):
                 continue
             free.append(h)
         return free
@@ -383,9 +410,8 @@ class Database:
     ) -> Optional[Dict[str, Any]]:
         eh = config.WORK_END_HOUR if work_end_hour is None else work_end_hour
         buf = config.BUFFER_HOURS if buffer_hours is None else buffer_hours
-        now = now_dt or datetime.now(config.TZ)
-        today_str = now.strftime("%Y-%m-%d")
-        if slot_date < today_str or (slot_date == today_str and slot_hour <= now.hour):
+        now = _normalize_now(now_dt)
+        if not is_slot_bookable_time(slot_date, slot_hour, now_dt=now):
             return None
         if slot_hour < config.WORK_START_HOUR or slot_hour > eh:
             return None
@@ -662,9 +688,10 @@ class Database:
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         eh = config.WORK_END_HOUR if work_end_hour is None else work_end_hour
         buf = config.BUFFER_HOURS if buffer_hours is None else buffer_hours
-        now = now_dt or datetime.now(config.TZ)
-        today_str = now.strftime("%Y-%m-%d")
-        if new_date < today_str or (new_date == today_str and new_hour <= now.hour):
+        now = _normalize_now(now_dt)
+        if not is_slot_bookable_time(new_date, new_hour, now_dt=now):
+            if config.MIN_BOOKING_LEAD_MINUTES > 0:
+                return None, f"Запись на этот час уже закрыта (нужно минимум за {config.MIN_BOOKING_LEAD_MINUTES} мин)."
             return None, "Это время уже прошло."
         if new_hour < config.WORK_START_HOUR or new_hour > eh:
             return None, "Выбран час вне рабочего графика."

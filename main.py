@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -36,7 +37,14 @@ def make_webhook_app(
     app = web.Application()
 
     async def health(_req: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "bot": config.BRAND_NAME})
+        now_local = datetime.now(config.TZ)
+        return web.json_response({
+            "status": "ok",
+            "bot": config.BRAND_NAME,
+            "tz": config.TIMEZONE_NAME,
+            "local_now": now_local.isoformat(timespec="seconds"),
+            "min_booking_lead_minutes": config.MIN_BOOKING_LEAD_MINUTES,
+        })
 
     async def webhook_handler(request: web.Request) -> web.Response:
         if config.WEBHOOK_SECRET:
@@ -94,11 +102,14 @@ async def run_bot() -> None:
     async with aiohttp.ClientSession(connector=connector) as session:
         me = await client.get_me(session)
         log.info(
-            "Бот авторизован: user_id=%s username=%s name=%s (БД: %s)",
+            "Бот авторизован: user_id=%s username=%s name=%s (БД: %s, TZ=%s, now=%s, lead=%s мин)",
             me.get("user_id"),
             me.get("username"),
             me.get("first_name"),
             db.db_path,
+            config.TIMEZONE_NAME,
+            datetime.now(config.TZ).isoformat(timespec="seconds"),
+            config.MIN_BOOKING_LEAD_MINUTES,
         )
 
         rem_task = asyncio.create_task(reminder_loop(db, session, client, interval_sec=60))

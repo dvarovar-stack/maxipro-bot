@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import aiohttp
 
 from bot import config
-from bot.db import Database
+from bot.db import Database, is_slot_bookable_time
 from bot.max_api import MaxClient
 
 log = logging.getLogger(__name__)
@@ -393,8 +393,8 @@ class BotRouter:
     def now(self) -> datetime:
         dt = self._now_provider()
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=config.TZ)
-        return dt
+            return dt.replace(tzinfo=config.TZ)
+        return dt.astimezone(config.TZ)
 
     async def notify_admins(
         self,
@@ -1231,7 +1231,15 @@ class BotRouter:
                 return
             free = self.db.get_free_hours(slot_date, now_dt=self.now())
             if slot_hour not in free:
-                await self.client.answer_callback(session, cid, notification="Этот час уже занят")
+                if not is_slot_bookable_time(slot_date, slot_hour, now_dt=self.now()):
+                    note = (
+                        f"Запись закрыта (нужно минимум за {config.MIN_BOOKING_LEAD_MINUTES} мин)"
+                        if config.MIN_BOOKING_LEAD_MINUTES > 0
+                        else "Это время уже прошло"
+                    )
+                    await self.client.answer_callback(session, cid, notification=note)
+                else:
+                    await self.client.answer_callback(session, cid, notification="Этот час уже занят")
                 return
             data["slot_date"] = slot_date
             data["slot_hour"] = slot_hour
@@ -1310,7 +1318,14 @@ class BotRouter:
                 now_dt=self.now(),
             )
             if order is None:
-                await self.client.answer_callback(session, cid, notification="Это время только что заняли")
+                expired = not is_slot_bookable_time(data["slot_date"], int(data["slot_hour"]), now_dt=self.now())
+                note = "Запись на это время уже закрыта" if expired else "Это время только что заняли"
+                body_msg = (
+                    "Запись на это время уже закрыта. Выберите другой день или час:"
+                    if expired
+                    else "Это окно только что заняли. Выберите другой день или час:"
+                )
+                await self.client.answer_callback(session, cid, notification=note)
                 btns = _day_dates_buttons("cli:dt:", self.db, self.now(), for_admin=False)
                 btns.append([{"text": "🏠 В меню", "payload": "cli:home"}])
                 await self._reply(
@@ -1318,7 +1333,7 @@ class BotRouter:
                     uid,
                     chat_id,
                     mid,
-                    "Это окно только что заняли. Выберите другой день или час:",
+                    body_msg,
                     buttons=btns,
                 )
                 return
@@ -1454,6 +1469,14 @@ class BotRouter:
             oid = int(parts[2])
             new_date = parts[3]
             new_hour = int(parts[4])
+            if new_hour not in self.db.get_free_hours(new_date, now_dt=self.now()):
+                note = (
+                    "Запись на это время уже закрыта"
+                    if not is_slot_bookable_time(new_date, new_hour, now_dt=self.now())
+                    else "Этот час уже занят"
+                )
+                await self.client.answer_callback(session, cid, notification=note)
+                return
             self.db.set_state(uid, "cli_res_reason", {"order_id": oid, "new_date": new_date, "new_hour": new_hour})
             await self.client.answer_callback(session, cid)
             btns = [[{"text": r, "payload": f"cli:resr:{idx}"}] for idx, r in enumerate(RESCHEDULE_REASONS)]

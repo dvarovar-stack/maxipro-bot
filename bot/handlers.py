@@ -113,7 +113,8 @@ def _main_client_menu(is_admin: bool = False) -> Tuple[str, List[List[Dict[str, 
         "① Сборка и разборка мебели\n"
         "② Работы по сантехнике\n"
         "③ Мелкая электрика\n"
-        "④ Доставка - Другие задачи"
+        "④ Доставка - Другие задачи\n"
+        "⑤ Фото- и видеомонтаж, ИИ, ролики, озвучки"
     )
     buttons: List[List[Dict[str, str]]] = [
         [
@@ -609,18 +610,29 @@ class BotRouter:
             return
 
         order_id = data.get("order_id") if state == "cli_chat" else None
+        inquiry_id = data.get("inquiry_id") if state == "cli_chat" else None
         msg_body = text or "[Фото]"
-        self.db.log_message(uid, "client", msg_body, order_id=order_id, now_dt=self.now())
+        self.db.log_message(uid, "client", msg_body, order_id=order_id, inquiry_id=inquiry_id, now_dt=self.now())
 
         user = self.db.get_user(uid) or {}
         who = _client_display(user.get("name", ""), user.get("username", ""), uid)
-        hdr = f"✉️ Сообщение от клиента (заказ #{order_id})" if order_id else "✉️ Сообщение от клиента"
-        to_master = f"{hdr}\nОт: {who}\n\n{msg_body}"
-        btns = [
-            [{"text": "💬 Ответить", "payload": f"adm:msg:{uid}:{order_id or 0}"}] + _profile_buttons(user.get("username", ""))
-        ]
-        if order_id:
+        if inquiry_id:
+            hdr = f"✉️ Сообщение от клиента (запрос #{inquiry_id})"
+            btns = [
+                [{"text": "💬 Ответить", "payload": f"adm:reply_inq:{inquiry_id}"}] + _profile_buttons(user.get("username", ""))
+            ]
+        elif order_id:
+            hdr = f"✉️ Сообщение от клиента (заказ #{order_id})"
+            btns = [
+                [{"text": "💬 Ответить", "payload": f"adm:msg:{uid}:{order_id}"}] + _profile_buttons(user.get("username", ""))
+            ]
             btns.append([{"text": f"📋 Заказ #{order_id}", "payload": f"adm:ord:{order_id}"}])
+        else:
+            hdr = "✉️ Сообщение от клиента"
+            btns = [
+                [{"text": "💬 Ответить", "payload": f"adm:msg:{uid}:0"}] + _profile_buttons(user.get("username", ""))
+            ]
+        to_master = f"{hdr}\nОт: {who}\n\n{msg_body}"
         await self.notify_admins(session, to_master, buttons=btns, media_tokens=images)
 
         await self.client.send_message(
@@ -658,13 +670,20 @@ class BotRouter:
             self.db.mark_inquiry_replied(inquiry_id, msg_text, now_dt=self.now())
             inq = self.db.get_inquiry(inquiry_id)
             svc_tag = inq["service_id"] if inq and inq.get("service_id") else ""
-            client_btns = [
-                [
-                    {"text": "📅 Записаться", "payload": f"cli:book_inq:{inquiry_id}"},
-                    {"text": "💬 Ответить", "payload": f"cli:chat_inq:{inquiry_id}"},
-                ],
-                [{"text": "🏠 В меню", "payload": "cli:home"}],
-            ]
+            svc_obj = config.SERVICES_BY_ID.get(svc_tag)
+            if svc_obj and svc_obj.direct_contact:
+                client_btns = [
+                    [{"text": "💬 Ответить", "payload": f"cli:chat_inq:{inquiry_id}"}],
+                    [{"text": "🏠 В меню", "payload": "cli:home"}],
+                ]
+            else:
+                client_btns = [
+                    [
+                        {"text": "📅 Записаться", "payload": f"cli:book_inq:{inquiry_id}"},
+                        {"text": "💬 Ответить", "payload": f"cli:chat_inq:{inquiry_id}"},
+                    ],
+                    [{"text": "🏠 В меню", "payload": "cli:home"}],
+                ]
             hdr = f"{config.BRAND_NAME} (ответ по запросу #{inquiry_id}):"
         elif order_id:
             client_btns = [
@@ -804,6 +823,7 @@ class BotRouter:
     ) -> None:
         svc_id = data.get("service_id") or ""
         svc_title = data.get("service_title") or "Уточнение цены"
+        is_direct = data.get("mode") == "direct"
         q_text = text or "[Фото задачи без текста]"
         user = self.db.get_user(uid) or {}
         inq = self.db.create_inquiry(
@@ -817,29 +837,54 @@ class BotRouter:
             media_tokens=images,
             now_dt=self.now(),
         )
-        self.db.log_message(uid, "client", f"[Запрос цены #{inq['id']}] {q_text}", inquiry_id=inq["id"], now_dt=self.now())
+        log_prefix = "Заявка на связь" if is_direct else "Запрос цены"
+        self.db.log_message(uid, "client", f"[{log_prefix} #{inq['id']}] {q_text}", inquiry_id=inq["id"], now_dt=self.now())
         self.db.clear_state(uid)
+
+        svc_obj = config.SERVICES_BY_ID.get(svc_id)
+        no_calendar = is_direct or bool(svc_obj and svc_obj.direct_contact)
+        if is_direct:
+            client_text = (
+                f"Заявка #{inq['id']} передана мастеру {config.BRAND_NAME}.\n\n"
+                "Мастер свяжется с вами прямо в этом чате."
+            )
+            m_header = f"📩 Новая заявка на связь #{inq['id']}"
+            m_q_label = "Задача"
+            m_btn_text = "💬 Ответить"
+        elif no_calendar:
+            client_text = (
+                f"Запрос цены #{inq['id']} отправлен мастеру {config.BRAND_NAME}.\n\n"
+                "Мастер посмотрит задачу и ответит вам прямо в этом чате."
+            )
+            m_header = f"💰 Новый запрос цены #{inq['id']}"
+            m_q_label = "Вопрос"
+            m_btn_text = "💬 Ответить ценой"
+        else:
+            client_text = (
+                f"Запрос цены #{inq['id']} отправлен мастеру {config.BRAND_NAME}.\n\n"
+                "Мастер посмотрит задачу и ответит вам прямо в этом чате, после ответа сразу сможете записаться."
+            )
+            m_header = f"💰 Новый запрос цены #{inq['id']}"
+            m_q_label = "Вопрос"
+            m_btn_text = "💬 Ответить ценой"
 
         await self.client.send_message(
             session,
             chat_id=chat_id,
             user_id=uid,
-            text=(
-                f"Запрос цены #{inq['id']} отправлен мастеру {config.BRAND_NAME}.\n\n"
-                "Мастер посмотрит задачу и ответит вам прямо в этом чате, после ответа сразу сможете записаться."
-            ),
+            text=client_text,
             buttons=[[{"text": "🏠 В меню", "payload": "cli:home"}]],
         )
 
         who = _client_display(user.get("name", ""), user.get("username", ""), uid)
         m_text = (
-            f"💰 Новый запрос цены #{inq['id']}\n"
+            f"{m_header}\n"
             f"Категория: {svc_title}\n"
             f"Клиент: {who}\n\n"
-            f"Вопрос:\n{q_text}"
+            f"{m_q_label}:\n{q_text}"
         )
         m_btns = [
-            [{"text": "💬 Ответить ценой", "payload": f"adm:reply_inq:{inq['id']}"}] + _profile_buttons(user.get("username", ""))
+            [{"text": m_btn_text, "payload": f"adm:reply_inq:{inq['id']}"}] + _profile_buttons(user.get("username", ""))
         ]
         await self.notify_admins(session, m_text, buttons=m_btns, media_tokens=images)
 
@@ -1014,12 +1059,17 @@ class BotRouter:
             title = svc.title if svc else "Доставка - Другие задачи"
             self.db.set_state(uid, "cli_inq_desc", {"service_id": svc_id, "service_title": title})
             await self.client.answer_callback(session, cid)
+            prompt = (
+                f"**Категория: {title}**\n\nОпишите задачу (можно прикрепить фото или ссылку). Мастер оценит объём и ответит прямо в этом чате:"
+                if (svc and svc.direct_contact)
+                else f"**Категория: {title}**\n\nОпишите, что нужно сделать (можно прикрепить фото). Мастер оценит объём и ответит ценой:"
+            )
             await self._reply(
                 session,
                 uid,
                 chat_id,
                 mid,
-                f"**Категория: {title}**\n\nОпишите, что нужно сделать (можно прикрепить фото). Мастер оценит объём и ответит ценой:",
+                prompt,
                 buttons=[[{"text": "❌ Отмена", "payload": "cli:home"}]],
                 parse_mode="markdown",
             )
@@ -1045,6 +1095,18 @@ class BotRouter:
             await self.client.answer_callback(session, cid)
             if inq and inq.get("service_id") in config.SERVICES_BY_ID:
                 svc = config.SERVICES_BY_ID[inq["service_id"]]
+                if svc.direct_contact:
+                    self.db.set_state(uid, "cli_chat", {"inquiry_id": inq["id"]})
+                    await self._reply(
+                        session,
+                        uid,
+                        chat_id,
+                        mid,
+                        f"**{svc.title}**\n\nПо этой услуге выбор даты и времени не нужен. Напишите сообщение или отправьте фото — мастер ответит прямо сюда:",
+                        buttons=[[{"text": "🏠 В меню", "payload": "cli:home"}]],
+                        parse_mode="markdown",
+                    )
+                    return
                 self.db.set_state(
                     uid,
                     "cli_book_date",
@@ -1087,6 +1149,22 @@ class BotRouter:
                 await self.client.answer_callback(session, cid, notification="Услуга не найдена")
                 return
             await self.client.answer_callback(session, cid)
+            if svc.direct_contact:
+                self.db.set_state(
+                    uid,
+                    "cli_inq_desc",
+                    {"service_id": svc.id, "service_title": svc.title, "mode": "direct"},
+                )
+                await self._reply(
+                    session,
+                    uid,
+                    chat_id,
+                    mid,
+                    f"**{svc.title}**\n\nЗдесь без календаря и времени — просто опишите задачу (можно прикрепить фото или ссылку). Передам мастеру, он свяжется с вами прямо в этом чате:",
+                    buttons=[[{"text": "⬅️ Выбрать услугу", "payload": "cli:book"}, {"text": "❌ Отмена", "payload": "cli:home"}]],
+                    parse_mode="markdown",
+                )
+                return
             self.db.set_state(uid, "cli_book_date", {"service_id": svc.id, "service_title": svc.title})
             if not _has_any_free_slot(self.db, self.now()):
                 await self._reply(
@@ -1120,6 +1198,22 @@ class BotRouter:
                 btns = [[{"text": s.title, "payload": f"cli:svc:{s.id}"}] for s in config.SERVICES]
                 btns.append([{"text": "⬅️ Назад", "payload": "cli:home"}])
                 await self._reply(session, uid, chat_id, mid, "Выберите услугу для записи:", buttons=btns)
+                return
+            if svc.direct_contact:
+                self.db.set_state(
+                    uid,
+                    "cli_inq_desc",
+                    {"service_id": svc.id, "service_title": svc.title, "mode": "direct"},
+                )
+                await self._reply(
+                    session,
+                    uid,
+                    chat_id,
+                    mid,
+                    f"**{svc.title}**\n\nЗдесь без календаря и времени — просто опишите задачу (можно прикрепить фото или ссылку). Передам мастеру, он свяжется с вами прямо в этом чате:",
+                    buttons=[[{"text": "⬅️ Выбрать услугу", "payload": "cli:book"}, {"text": "❌ Отмена", "payload": "cli:home"}]],
+                    parse_mode="markdown",
+                )
                 return
             self.db.set_state(uid, "cli_book_date", data)
             btns = _day_dates_buttons("cli:dt:", self.db, self.now(), for_admin=False)
@@ -1919,10 +2013,13 @@ class BotRouter:
             lines = ["💬 Диалоги и запросы цены"]
             btns: List[List[Dict[str, str]]] = []
             if inqs:
-                lines.append("\nОткрытые запросы цены:")
+                lines.append("\nОткрытые запросы:")
                 for q in inqs:
+                    svc_obj = config.SERVICES_BY_ID.get(q.get("service_id") or "")
+                    is_direct_svc = bool(svc_obj and svc_obj.direct_contact)
+                    q_icon = "📩" if is_direct_svc else "💰"
                     lines.append(f"• Запрос #{q['id']} ({q['service_title']}): {q['question'][:60]}")
-                    btns.append([{"text": f"💰 Ответить на #{q['id']}", "payload": f"adm:reply_inq:{q['id']}"}])
+                    btns.append([{"text": f"{q_icon} Ответить на #{q['id']}", "payload": f"adm:reply_inq:{q['id']}"}])
             if dlgs:
                 lines.append("\nНедавние переписки:")
                 for d in dlgs:

@@ -65,6 +65,7 @@ class ServiceItem:
     title: str
     short_title: str
     hint: str
+    direct_contact: bool = False
 
 
 SERVICES: List[ServiceItem] = [
@@ -91,6 +92,13 @@ SERVICES: List[ServiceItem] = [
         title="Доставка - Другие задачи",
         short_title="Доставка / Другое",
         hint="Доставка по городу или другие бытовые задачи — опишите подробнее",
+    ),
+    ServiceItem(
+        id="media",
+        title="Фото- и видеомонтаж, ИИ, ролики, озвучки",
+        short_title="Фото/видео и ИИ",
+        hint="Опишите задачу — мастер свяжется и обсудит сроки и стоимость без записи на дату",
+        direct_contact=True,
     ),
 ]
 

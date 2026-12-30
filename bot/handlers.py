@@ -1056,7 +1056,7 @@ class BotRouter:
         if action == "inq_svc" and len(parts) >= 3:
             svc_id = parts[2]
             svc = config.SERVICES_BY_ID.get(svc_id)
-            title = svc.title if svc else "Доставка - Другие задачи"
+            title = svc.title if svc else "Другие задачи"
             self.db.set_state(uid, "cli_inq_desc", {"service_id": svc_id, "service_title": title})
             await self.client.answer_callback(session, cid)
             prompt = (
